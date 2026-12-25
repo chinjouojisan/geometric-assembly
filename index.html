@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Geometric Assembly</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-title" content="Geometric">
+<meta name="theme-color" content="#eceeef" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141618" media="(prefers-color-scheme: dark)">
+<style>
+/* layout: artwork stage beside a narrow parameter column; stacked on phones */
+:root{--bg:#eceeef;--panel:#f8f9f9;--fg:#1d2023;--muted:#676d73;--line:#d3d7da;--accent:#1d2023;--on:#fff;
+--body:"Zen Kaku Gothic New",system-ui,sans-serif;--disp:"Space Grotesk",var(--body)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#141618;--panel:#1d2023;--fg:#e8eaec;--muted:#959ca3;--line:#33383d;--accent:#e8eaec;--on:#141618;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#141618;--panel:#1d2023;--fg:#e8eaec;--muted:#959ca3;--line:#33383d;--accent:#e8eaec;--on:#141618;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font-family:var(--body);line-height:1.6}
+main{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:20px;max-width:1040px;margin:auto;padding-block:16px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+@media (max-width:760px){main{grid-template-columns:minmax(0,1fr)}}
+h1{font:600 20px var(--disp);letter-spacing:.02em;margin:0}
+p{margin:0;color:var(--muted);font-size:12px}
+#stage{background:#fff;border:1px solid var(--line);overflow:auto;aspect-ratio:9/16;width:100%;max-width:520px;margin:auto;cursor:zoom-in}
+#stage svg{display:block;width:100%;height:auto}
+#stage.zoom{cursor:zoom-out}#stage.zoom svg{width:400%}
+aside{display:flex;flex-direction:column;gap:14px;min-width:0}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+button,input,textarea{font:inherit;color:inherit}
+button{background:var(--panel);border:1px solid var(--line);padding:9px 4px;font-size:13px;white-space:nowrap;cursor:pointer;flex:1;min-width:0}
+button[aria-pressed="true"],button.primary{background:var(--accent);color:var(--on);border-color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+label{display:block;font-size:13px}
+label span{float:right;font-family:var(--disp);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--accent)}
+input[type=number],textarea{background:var(--panel);border:1px solid var(--line);padding:8px;width:100%;box-sizing:border-box;font-family:var(--disp)}
+textarea{font-size:11px;height:64px}
+h2{font-size:12px;margin:6px 0 0;border-bottom:1px solid var(--line);color:var(--muted)}
+#info,#msg{font-variant-numeric:tabular-nums;min-height:1.6em}
+html{padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}
+body{margin:0;font-size:14px}[hidden]{display:none!important}
+summary{cursor:pointer;padding:9px 0;border-bottom:1px solid var(--line);font-weight:700}
+details>*+*{margin-top:12px}
+@media (max-width:760px){#stage{width:min(100%,calc(68svh * 9 / 16))}}
+</style>
+</head>
+<body>
+<main>
+<div><div id="stage" title="タップで拡大"></div><p id="info" style="text-align:center;margin-top:6px"></p></div>
+<aside>
+<div><h1>Geometric Assembly</h1><p>形は正確。配置はランダム。集合体は予測不能。<br>作品をタップすると4倍に拡大します。</p></div>
+<div class="row" id="stages">
+<button data-s="A">A 形</button><button data-s="B">B 密度</button><button data-s="C">C 輪郭</button><button data-s="D">D 完成</button>
+</div>
+<div class="row"><button class="primary" id="regen">新しい配置</button></div>
+<div class="row" id="bgs" aria-label="背景"><button data-bg="0">白背景</button><button data-bg="1">黒背景</button></div>
+<h2>下地の画像</h2>
+<label>画像を読み込む<input type="file" id="img" accept="image/*" style="width:100%"></label>
+<div class="row"><button id="inv" disabled>濃淡を反転</button><button id="clear" disabled>画像を外す</button></div>
+<p id="imgMsg" role="status">画像の濃い部分に図形が集まります。画像そのものは描かれません。</p>
+<label>シード<input type="number" id="seed" min="0" step="1"></label>
+<details><summary>細かい調整</summary><div id="controls"></div></details>
+<h2>保存</h2>
+<div class="row" id="saves"><button id="svgBtn">SVG</button><button data-w="2160">PNG 2160×3840</button><button data-w="2880">PNG 2880×5120</button></div>
+<p id="msg" role="status"></p>
+<button class="primary" id="share" hidden>写真・ファイルに保存する</button>
+<details><summary>設定コード</summary><p>画像を使った作品の再生成には、同じ画像も必要です。</p>
+<textarea id="code" aria-label="設定コード"></textarea>
+<div class="row"><button id="copy">コピー</button><button id="apply">このコードで生成</button></div></details>
+</aside>
+</main>
+<script>
+/*CORE*/
+const W=900,H=1600,TAU=Math.PI*2;
+function rng(seed){let a=seed>>>0;return()=>{a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function gauss(R){return Math.sqrt(-2*Math.log(1-R()))*Math.cos(TAU*R())}
+
+let mask=null;
+const GW=180,GH=320,CELL=W/GW;
+/* weight: 0〜1の濃さ。画像は配置の下地にだけ使い、描画はしない */
+function makeMask(weight){
+  const cdf=new Float64Array(GW*GH),dist=new Float32Array(GW*GH);let sum=0;
+  for(let i=0;i<GW*GH;i++){const w=weight[i]>.12?Math.pow(weight[i],1.6):0;sum+=w;cdf[i]=sum;dist[i]=w?1e4:0}
+  if(!sum)return null;
+  const relax=(x,y,dx,dy,c)=>{const nx=x+dx,ny=y+dy,i=y*GW+x,v=nx<0||ny<0||nx>=GW||ny>=GH?c:dist[ny*GW+nx]+c;if(v<dist[i])dist[i]=v};
+  for(let y=0;y<GH;y++)for(let x=0;x<GW;x++){relax(x,y,-1,0,1);relax(x,y,0,-1,1);relax(x,y,-1,-1,1.41);relax(x,y,1,-1,1.41)}
+  for(let y=GH-1;y>=0;y--)for(let x=GW-1;x>=0;x--){relax(x,y,1,0,1);relax(x,y,0,1,1);relax(x,y,1,1,1.41);relax(x,y,-1,1,1.41)}
+  return{cdf,sum,dist};
+}
+function sample(R){
+  const k=R()*mask.sum;let lo=0,hi=GW*GH-1;
+  while(lo<hi){const m=lo+hi>>1;if(mask.cdf[m]>k)hi=m;else lo=m+1}
+  return[(lo%GW+R())*CELL,(Math.floor(lo/GW)+R())*CELL,mask.dist[lo]*CELL];
+}
+function makeShapes(p){
+  const R=rng(p.seed),clusters=[];
+  // ランダムウォークで中心を置き、遠目にひとつの塊になる芯をつくる
+  let x=W*(.3+.4*R()),y=H*(.16+.12*R());
+  for(let i=0;i<14;i++){
+    clusters.push({x,y,s:35+R()*R()*170,w:.15+R()*R()});
+    x+=gauss(R)*170;y+=60+R()*110;
+    x=Math.min(W*.82,Math.max(W*.18,x));
+    if(y>H*.86)y=H*(.15+.7*R());
+  }
+  const total=clusters.reduce((a,c)=>a+c.w,0),shapes=[];
+  for(let i=0;i<p.count;i++){
+    let cx,cy,edge=null;
+    if(mask&&R()<p.follow/100){[cx,cy,edge]=sample(R)}
+    else if(R()<p.cluster/100){
+      let k=R()*total,c=clusters[0];for(c of clusters){k-=c.w;if(k<=0)break}
+      cx=c.x+gauss(R)*c.s;cy=c.y+gauss(R)*c.s;
+    }else{cx=W*(.03+.94*R());cy=H*(.02+.96*R())}
+    const q=R(),u=R();let r;
+    if(q<p.large/1000)r=80+u*110;
+    else if(q<p.large/1000+p.medium/100)r=22+u*u*48;
+    else r=4.5+Math.pow(u,1.8)*14;
+    r*=p.scale/100;
+    if(edge!==null)r=Math.min(r,3.5+edge*.9); // 輪郭の近くほど小さくして形を保つ
+    const type=Math.floor(R()*3),rot=R()*TAU;
+    const tone=R(),lum=tone<p.dark/100?35+R()*45:tone<.65?105+R()*45:165+R()*35;
+    const s={type,cx,cy,r,rot,lum:Math.round(lum),hidden:[]};
+    if(type===1){ // 三角形：外接円上の3点（最小角26度）
+      let arc;do{const a=R(),b=R(),lo=Math.min(a,b),hi=Math.max(a,b);arc=[lo,hi-lo,1-hi]}while(Math.min(...arc)<26/180);
+      let t=rot;s.pts=arc.map(f=>{const v=[cx+r*Math.cos(t),cy+r*Math.sin(t)];t+=f*TAU;return v});
+    }else if(type===2){
+      s.pts=[0,1,2,3].map(k=>{const t=rot+k*Math.PI/2;return[cx+r*Math.cos(t),cy+r*Math.sin(t)]});
+    }
+    if(s.pts){
+      s.cum=[0];s.pts.forEach((a,k)=>{const b=s.pts[(k+1)%s.pts.length];s.cum.push(s.cum[k]+Math.hypot(b[0]-a[0],b[1]-a[1]))});
+      s.len=s.cum[s.pts.length];
+    }else s.len=TAU*r;
+    shapes.push(s);
+  }
+  return shapes;
+}
+
+/* 交差判定：戻り値は [A上の弧長, B上の弧長] */
+function edges(s){return s.pts.map((a,k)=>[a,s.pts[(k+1)%s.pts.length],s.cum[k]])}
+const arcPos=(c,x,y)=>((Math.atan2(y-c.cy,x-c.cx)+TAU)%TAU)*c.r;
+function intersect(A,B){
+  const out=[];
+  if(A.pts&&B.pts){
+    for(const[a,b,sa]of edges(A))for(const[c,d,sb]of edges(B)){
+      const rx=b[0]-a[0],ry=b[1]-a[1],qx=d[0]-c[0],qy=d[1]-c[1],den=rx*qy-ry*qx;
+      if(Math.abs(den)<1e-9)continue;
+      const t=((c[0]-a[0])*qy-(c[1]-a[1])*qx)/den,u=((c[0]-a[0])*ry-(c[1]-a[1])*rx)/den;
+      if(t>=0&&t<1&&u>=0&&u<1)out.push([sa+t*Math.hypot(rx,ry),sb+u*Math.hypot(qx,qy)]);
+    }
+  }else if(!A.pts&&!B.pts){
+    const dx=B.cx-A.cx,dy=B.cy-A.cy,d=Math.hypot(dx,dy);
+    if(d>=A.r+B.r||d<=Math.abs(A.r-B.r)||d<1e-9)return out;
+    const a=(A.r*A.r-B.r*B.r+d*d)/(2*d),h=Math.sqrt(Math.max(0,A.r*A.r-a*a)),mx=A.cx+a*dx/d,my=A.cy+a*dy/d;
+    for(const g of[1,-1]){const x=mx-g*h*dy/d,y=my+g*h*dx/d;out.push([arcPos(A,x,y),arcPos(B,x,y)])}
+  }else{
+    const P=A.pts?A:B,C=A.pts?B:A;
+    for(const[a,b,s0]of edges(P)){
+      const dx=b[0]-a[0],dy=b[1]-a[1],fx=a[0]-C.cx,fy=a[1]-C.cy;
+      const qa=dx*dx+dy*dy,qb=2*(fx*dx+fy*dy),qc=fx*fx+fy*fy-C.r*C.r,disc=qb*qb-4*qa*qc;
+      if(disc<=0)continue;
+      for(const g of[-1,1]){
+        const t=(-qb+g*Math.sqrt(disc))/(2*qa);if(t<0||t>=1)continue;
+        const sp=s0+t*Math.sqrt(qa),sc=arcPos(C,a[0]+t*dx,a[1]+t*dy);
+        out.push(A.pts?[sp,sc]:[sc,sp]);
+      }
+    }
+  }
+  return out;
+}
+
+function crossings(shapes){
+  const cell=60,grid=new Map(),hits=shapes.map(()=>[]);let count=0;
+  shapes.forEach((s,i)=>{
+    const seen=new Set();
+    const x0=Math.floor((s.cx-s.r)/cell),x1=Math.floor((s.cx+s.r)/cell),y0=Math.floor((s.cy-s.r)/cell),y1=Math.floor((s.cy+s.r)/cell);
+    for(let gx=x0;gx<=x1;gx++)for(let gy=y0;gy<=y1;gy++){
+      const key=gx+","+gy;let list=grid.get(key);if(!list)grid.set(key,list=[]);
+      for(const j of list){
+        if(seen.has(j))continue;seen.add(j);
+        const o=shapes[j];if(Math.hypot(s.cx-o.cx,s.cy-o.cy)>s.r+o.r)continue;
+        for(const[a,b]of intersect(o,s)){hits[j].push({at:a,other:i,oat:b,first:true});hits[i].push({at:b,other:j,oat:a,first:false});count++}
+      }
+      list.push(i);
+    }
+  });
+  return{hits,count};
+}
+
+/* 表示制御：形は一切変えず、輪郭の弧長区間を非表示にするだけ */
+function hide(shapes,hits,p){
+  const R=rng(p.seed^0x5f3759df),cuts=shapes.map(()=>[]);
+  const gap=(i,at)=>{
+    const wide=R()<p.wide/100,half=(wide?5+R()*9:1.2+R()*2.6)*p.gapSize/100;
+    const h=Math.min(half,shapes[i].len*(wide?.12:.06));
+    cuts[i].push([at-h,at+h]);
+  };
+  shapes.forEach((s,i)=>{
+    for(const h of hits[i]){
+      if(!h.first||R()>=p.break/100)continue;
+      const m=R(); // 片側だけ消すのが基本、ときどき両方
+      if(m<.42)gap(i,h.at);else if(m<.84)gap(h.other,h.oat);else{gap(i,h.at);gap(h.other,h.oat)}
+    }
+  });
+  shapes.forEach((s,i)=>{
+    const at=hits[i].map(h=>h.at).sort((a,b)=>a-b);
+    for(let k=0;k<at.length;k++){
+      const a=at[k],b=k+1<at.length?at[k+1]:at[0]+s.len;
+      if(R()<p.segment/100&&b-a<s.len*.45)cuts[i].push([a,b]);
+    }
+    s.hidden=limit(cuts[i],s.len,1-p.keep/100,R);
+  });
+}
+function merge(list,len){
+  const flat=[];
+  for(let[a,b]of list){const w=b-a;a=((a%len)+len)%len;b=a+w;if(b>len){flat.push([a,len],[0,b-len])}else flat.push([a,b])}
+  flat.sort((x,y)=>x[0]-y[0]);
+  const out=[];
+  for(const[a,b]of flat){const l=out[out.length-1];
+    // 2単位未満の切れ端は残さない（線の断片化を防ぐ）
+    if(l&&a-l[1]<2)l[1]=Math.max(l[1],b);else out.push([a<2?0:a,b])}
+  const l=out[out.length-1];if(l&&len-l[1]<2)l[1]=len;
+  return out;
+}
+function limit(cuts,len,max,R){
+  const c=cuts.slice();let m=merge(c,len);
+  while(c.length&&m.reduce((t,[a,b])=>t+b-a,0)>len*max){c.splice(Math.floor(R()*c.length),1);m=merge(c,len)}
+  return m;
+}
+
+const f=n=>+n.toFixed(2);
+function point(s,d){
+  if(!s.pts){const t=d/s.r;return[s.cx+s.r*Math.cos(t),s.cy+s.r*Math.sin(t)]}
+  d=((d%s.len)+s.len)%s.len;let k=0;while(k<s.pts.length-1&&s.cum[k+1]<d)k++;
+  const a=s.pts[k],b=s.pts[(k+1)%s.pts.length],t=(d-s.cum[k])/(s.cum[k+1]-s.cum[k]);
+  return[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];
+}
+const xy=v=>f(v[0])+" "+f(v[1]);
+function pathOf(s){
+  const h=s.hidden;
+  if(!h.length){
+    if(s.pts)return"M"+s.pts.map(xy).join("L")+"Z";
+    const a=f(s.r);return`M${xy(point(s,0))}A${a} ${a} 0 1 1 ${xy(point(s,s.len/2))}A${a} ${a} 0 1 1 ${xy(point(s,0))}Z`;
+  }
+  let d="";
+  for(let k=0;k<h.length;k++){
+    const from=h[k][1],to=k+1<h.length?h[k+1][0]:h[0][0]+s.len;
+    if(to-from<.05)continue;
+    d+="M"+xy(point(s,from));
+    if(!s.pts){d+=`A${f(s.r)} ${f(s.r)} 0 ${to-from>s.len/2?1:0} 1 ${xy(point(s,to))}`;continue}
+    const n=s.pts.length;
+    for(let j=0;j<2*n;j++){const c=s.cum[j%n]+(j>=n?s.len:0);if(c>from&&c<to)d+="L"+xy(s.pts[j%n])}
+    d+="L"+xy(point(s,to));
+  }
+  return d;
+}
+function build(p){
+  const shapes=makeShapes(p),{hits,count}=crossings(shapes);
+  hide(shapes,hits,p);
+  const v=s=>p.bg?255-s.lum:s.lum;
+  return{items:shapes.map(s=>({d:pathOf(s),c:`rgb(${v(s)},${v(s)},${v(s)})`})).filter(i=>i.d),count,shapes};
+}
+/*END*/
+
+const FIELDS=[
+["配置"],["count","図形の数",50,6000,50],["cluster","密度の偏り %",0,100,1],["scale","全体の大きさ %",50,180,5],["medium","中型の割合 %",0,30,1],["large","大型の割合 ‰",0,20,1],
+["輪郭"],["break","交差で線を消す確率 %",0,100,1],["wide","広く消す割合 %",0,100,1],["gapSize","消す幅 %",30,250,5],["segment","区間ごと消す確率 %",0,50,1],["keep","各図形を最低限残す %",35,100,1],
+["画像"],["follow","画像への追従 %",50,100,1],
+["線"],["width","線幅（2160px出力時のpx）",.4,2.4,.1],["dark","チャコールの割合 %",0,60,1]];
+const BASE={seed:1225,count:3600,cluster:80,scale:100,medium:9,large:4,break:62,wide:30,gapSize:100,segment:10,keep:60,width:1.4,dark:26,follow:92,bg:0};
+const PRESET={
+A:{count:160,cluster:0,scale:160,medium:14,large:4,break:0,segment:0,width:1.6},
+B:{count:2200,cluster:78,scale:100,medium:9,large:4,break:0,segment:0},
+C:{count:450,cluster:45,scale:140,medium:14,large:5,break:72,segment:12,width:1.4},
+D:{}};
+let P={...BASE},art,stageId="D",timer;
+const $=id=>document.getElementById(id);
+$("controls").innerHTML=FIELDS.map(([k,n,a,b,s])=>n===undefined?`<h2>${k}</h2>`:`<label>${n}<span id="v_${k}"></span><input type="range" id="${k}" min="${a}" max="${b}" step="${s}"></label>`).join("");
+const sw=()=>f(P.width*W/2160*1000)/1000;
+const paper=()=>P.bg?"#000":"#fff";
+function svgText(){
+  return`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="2160" height="3840"><desc>Geometric Assembly ${JSON.stringify(P)}</desc><rect width="${W}" height="${H}" fill="${paper()}"/><g fill="none" stroke-width="${sw()}" stroke-miterlimit="10">`+art.items.map(i=>`<path stroke="${i.c}" d="${i.d}"/>`).join("")+"</g></svg>";
+}
+function sync(){
+  for(const[k,n]of FIELDS)if(n!==undefined){$(k).value=P[k];$("v_"+k).textContent=P[k]}
+  document.querySelectorAll("[data-bg]").forEach(b=>b.setAttribute("aria-pressed",+b.dataset.bg===P.bg));
+  $("stage").style.background=paper();
+  $("seed").value=P.seed;$("code").value=JSON.stringify(P);
+  document.querySelectorAll("[data-s]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.s===stageId));
+}
+function render(){
+  art=build(P);$("stage").innerHTML=svgText();
+  $("info").textContent=`図形 ${art.items.length.toLocaleString()} ／ 交差 ${art.count.toLocaleString()} ／ seed ${P.seed}`;
+  sync();
+  try{localStorage.setItem("geometric-assembly",JSON.stringify(P))}catch(e){}
+}
+function later(){clearTimeout(timer);timer=setTimeout(render,200)}
+function load(o){
+  const n={...BASE};
+  for(const[k,label,a,b]of FIELDS)if(label!==undefined&&Number.isFinite(o[k]))n[k]=Math.min(b,Math.max(a,o[k]));
+  if(o.bg===1)n.bg=1;
+  if(Number.isFinite(o.seed))n.seed=o.seed>>>0;
+  P=n;stageId="";
+}
+FIELDS.forEach(([k,n])=>{if(n!==undefined)$(k).addEventListener("input",e=>{P[k]=+e.target.value;$("v_"+k).textContent=P[k];stageId="";later()})});
+$("seed").addEventListener("change",e=>{P.seed=(+e.target.value)>>>0;render()});
+$("regen").onclick=()=>{P.seed=Math.floor(Math.random()*1e6);render()};
+document.querySelectorAll("[data-s]").forEach(b=>b.onclick=()=>{stageId=b.dataset.s;P={...BASE,...PRESET[stageId],seed:P.seed,bg:P.bg,follow:P.follow};render()});
+$("stage").onclick=e=>{
+  const s=$("stage"),r=s.getBoundingClientRect(),x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;
+  if(s.classList.toggle("zoom"))s.scrollTo(x*s.scrollWidth-r.width/2,y*s.scrollHeight-r.height/2);
+};
+$("copy").onclick=()=>navigator.clipboard.writeText($("code").value).then(()=>$("msg").textContent="設定コードをコピーしました",()=>{$("code").select();$("msg").textContent="コードを選択しました。コピーしてください"});
+$("apply").onclick=()=>{try{load(JSON.parse($("code").value));render()}catch(e){$("msg").textContent="コードを読み取れません。コピーした内容をそのまま貼ってください"}};
+
+let pending=null;
+function download(file){
+  const a=document.createElement("a");a.href=URL.createObjectURL(file);a.download=file.name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+}
+async function run(make,filename){
+  const m=$("msg");pending=null;$("share").hidden=true;m.textContent="書き出しています…";
+  try{
+    const blob=await make(),file=new File([blob],filename,{type:blob.type});
+    // 共有は書き出し後にもう一度タップしてもらう（iPhoneの制約）
+    if(matchMedia("(pointer:coarse)").matches&&navigator.canShare?.({files:[file]})){pending=file;$("share").hidden=false;m.textContent="準備できました。下のボタンを押してください"}
+    else{download(file);m.textContent=filename+" を保存しました"}
+  }catch(e){m.textContent="書き出せませんでした。小さいサイズを試してください"}
+}
+$("share").onclick=async()=>{
+  if(!pending)return;
+  try{await navigator.share({files:[pending]});$("msg").textContent="完了しました"}
+  catch(e){if(e.name!=="AbortError"){download(pending);$("msg").textContent="ダウンロードしました"}}
+};
+const name=()=>`geometric-assembly-${P.seed}`;
+$("svgBtn").onclick=()=>run(async()=>new Blob([svgText()],{type:"image/svg+xml"}),name()+".svg");
+document.querySelectorAll("[data-w]").forEach(b=>b.onclick=()=>{
+  const w=+b.dataset.w;
+  run(()=>new Promise((ok,ng)=>{
+    const c=document.createElement("canvas");c.width=w;c.height=w*16/9;
+    const g=c.getContext("2d");g.fillStyle=paper();g.fillRect(0,0,c.width,c.height);g.scale(w/W,w/W);g.lineWidth=sw();g.miterLimit=10;
+    for(const i of art.items){g.strokeStyle=i.c;g.stroke(new Path2D(i.d))}
+    c.toBlob(x=>x?ok(x):ng(new Error("blob")),"image/png");
+  }),`${name()}-${w}.png`);
+});
+document.querySelectorAll("[data-bg]").forEach(b=>b.onclick=()=>{P.bg=+b.dataset.bg;render()});
+let source=null,flipped=false;
+function applyImage(){
+  mask=source?makeMask(flipped?source.map((v,i)=>source.inside[i]?1-v:0):source):null;
+  $("inv").disabled=$("clear").disabled=!source;
+  $("inv").setAttribute("aria-pressed",flipped);
+  render();
+  if(source&&!mask)$("imgMsg").textContent="濃い部分が見つかりません。「濃淡を反転」を試してください";
+}
+$("img").onchange=e=>{
+  const file=e.target.files[0];if(!file)return;
+  const im=new Image(),url=URL.createObjectURL(file);
+  im.onload=()=>{
+    const c=document.createElement("canvas");c.width=GW;c.height=GH;
+    const g=c.getContext("2d",{willReadFrequently:true}),k=Math.min(GW/im.width,GH/im.height),w=im.width*k,h=im.height*k,x=(GW-w)/2,y=(GH-h)/2;
+    g.drawImage(im,x,y,w,h);URL.revokeObjectURL(url);
+    const d=g.getImageData(0,0,GW,GH).data,inside=[],lum=[],alpha=[];let clear=0,n=0,border=0,bn=0;
+    for(let i=0;i<GW*GH;i++){
+      const px=i%GW+.5,py=Math.floor(i/GW)+.5,a=d[i*4+3]/255;
+      inside[i]=px>=x&&px<=x+w&&py>=y&&py<=y+h;
+      lum[i]=(d[i*4]*.299+d[i*4+1]*.587+d[i*4+2]*.114)/255;alpha[i]=a;
+      if(!inside[i])continue;
+      n++;if(a<.5)clear++;
+      if(px<x+3||px>x+w-3||py<y+3||py>y+h-3){border+=lum[i];bn++}
+    }
+    const cut=clear>n*.1,darkBg=!cut&&border/bn<.45; // 透過画像は不透明部分、暗い背景の写真は明るい部分を使う
+    source=Float32Array.from(lum,(v,i)=>!inside[i]?0:cut?alpha[i]:darkBg?v:1-v);
+    source.inside=inside;flipped=false;
+    $("imgMsg").textContent="読み込みました："+file.name;
+    applyImage();
+  };
+  im.onerror=()=>{URL.revokeObjectURL(url);$("imgMsg").textContent="この画像は開けません。JPEGかPNGを選んでください"};
+  im.src=url;
+};
+$("inv").onclick=()=>{flipped=!flipped;applyImage()};
+$("clear").onclick=()=>{source=null;flipped=false;$("img").value="";$("imgMsg").textContent="画像の濃い部分に図形が集まります。画像そのものは描かれません。";applyImage()};
+try{const s=JSON.parse(localStorage.getItem("geometric-assembly"));if(s){load(s)}}catch(e){}
+render();
+if("serviceWorker"in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
+</script>
+</body>
+</html>
