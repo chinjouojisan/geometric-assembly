@@ -58,6 +58,7 @@ details>*+*{margin-top:12px}
 <label>画像を読み込む<input type="file" id="img" accept="image/*" style="width:100%"></label>
 <div class="row"><button id="inv" disabled>濃淡を反転</button><button id="clear" disabled>画像を外す</button></div>
 <p id="imgMsg" role="status">画像の濃い部分に図形が集まります。画像そのものは描かれません。</p>
+<div id="quick"></div>
 <label>シード<input type="number" id="seed" min="0" step="1"></label>
 <details><summary>細かい調整</summary><div id="controls"></div></details>
 <h2>保存</h2>
@@ -256,16 +257,20 @@ function build(p){
   const shapes=makeShapes(p),{hits,count}=crossings(shapes);
   hide(shapes,hits,p);
   const v=s=>p.bg?255-s.lum:s.lum;
-  return{items:shapes.map(s=>({d:pathOf(s),c:`rgb(${v(s)},${v(s)},${v(s)})`})).filter(i=>i.d),count,shapes};
+  const col=s=>`rgb(${v(s)},${v(s)},${v(s)})`;
+  // 専用の乱数列なので、割合を上げても塗り済みの図形はそのまま増える
+  const F=rng(p.seed^0x1234abcd),fills=shapes.filter(()=>F()<p.fill/100).map(s=>({d:pathOf({...s,hidden:[]}),c:col(s)}));
+  return{items:shapes.map(s=>({d:pathOf(s),c:col(s)})).filter(i=>i.d),fills,count,shapes};
 }
 /*END*/
 
 const FIELDS=[
+["fill","塗りつぶす図形 %",0,100,1],
+["follow","画像への追従 %",0,100,1],
 ["配置"],["count","図形の数",50,6000,50],["cluster","密度の偏り %",0,100,1],["scale","全体の大きさ %",50,180,5],["medium","中型の割合 %",0,30,1],["large","大型の割合 ‰",0,20,1],
 ["輪郭"],["break","交差で線を消す確率 %",0,100,1],["wide","広く消す割合 %",0,100,1],["gapSize","消す幅 %",30,250,5],["segment","区間ごと消す確率 %",0,50,1],["keep","各図形を最低限残す %",35,100,1],
-["画像"],["follow","画像への追従 %",50,100,1],
 ["線"],["width","線幅（2160px出力時のpx）",.4,2.4,.1],["dark","チャコールの割合 %",0,60,1]];
-const BASE={seed:1225,count:3600,cluster:80,scale:100,medium:9,large:4,break:62,wide:30,gapSize:100,segment:10,keep:60,width:1.4,dark:26,follow:92,bg:0};
+const BASE={seed:1225,count:3600,cluster:80,scale:100,medium:9,large:4,break:62,wide:30,gapSize:100,segment:10,keep:60,width:1.4,dark:26,follow:92,fill:0,bg:0};
 const PRESET={
 A:{count:160,cluster:0,scale:160,medium:14,large:4,break:0,segment:0,width:1.6},
 B:{count:2200,cluster:78,scale:100,medium:9,large:4,break:0,segment:0},
@@ -273,11 +278,13 @@ C:{count:450,cluster:45,scale:140,medium:14,large:5,break:72,segment:12,width:1.
 D:{}};
 let P={...BASE},art,stageId="D",timer;
 const $=id=>document.getElementById(id);
-$("controls").innerHTML=FIELDS.map(([k,n,a,b,s])=>n===undefined?`<h2>${k}</h2>`:`<label>${n}<span id="v_${k}"></span><input type="range" id="${k}" min="${a}" max="${b}" step="${s}"></label>`).join("");
+const field=([k,n,a,b,s])=>n===undefined?`<h2>${k}</h2>`:`<label>${n}<span id="v_${k}"></span><input type="range" id="${k}" min="${a}" max="${b}" step="${s}"></label>`;
+$("quick").innerHTML=FIELDS.slice(0,2).map(field).join("");
+$("controls").innerHTML=FIELDS.slice(2).map(field).join("");
 const sw=()=>f(P.width*W/2160*1000)/1000;
 const paper=()=>P.bg?"#000":"#fff";
 function svgText(){
-  return`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="2160" height="3840"><desc>Geometric Assembly ${JSON.stringify(P)}</desc><rect width="${W}" height="${H}" fill="${paper()}"/><g fill="none" stroke-width="${sw()}" stroke-miterlimit="10">`+art.items.map(i=>`<path stroke="${i.c}" d="${i.d}"/>`).join("")+"</g></svg>";
+  return`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="2160" height="3840"><desc>Geometric Assembly ${JSON.stringify(P)}</desc><rect width="${W}" height="${H}" fill="${paper()}"/><g stroke="none">`+art.fills.map(i=>`<path fill="${i.c}" d="${i.d}"/>`).join("")+`</g><g fill="none" stroke-width="${sw()}" stroke-miterlimit="10">`+art.items.map(i=>`<path stroke="${i.c}" d="${i.d}"/>`).join("")+"</g></svg>";
 }
 function sync(){
   for(const[k,n]of FIELDS)if(n!==undefined){$(k).value=P[k];$("v_"+k).textContent=P[k]}
@@ -288,7 +295,7 @@ function sync(){
 }
 function render(){
   art=build(P);$("stage").innerHTML=svgText();
-  $("info").textContent=`図形 ${art.items.length.toLocaleString()} ／ 交差 ${art.count.toLocaleString()} ／ seed ${P.seed}`;
+  $("info").textContent=`図形 ${art.items.length.toLocaleString()} ／ 交差 ${art.count.toLocaleString()} ／ 塗り ${art.fills.length.toLocaleString()} ／ seed ${P.seed}`;
   sync();
   try{localStorage.setItem("geometric-assembly",JSON.stringify(P))}catch(e){}
 }
@@ -303,7 +310,7 @@ function load(o){
 FIELDS.forEach(([k,n])=>{if(n!==undefined)$(k).addEventListener("input",e=>{P[k]=+e.target.value;$("v_"+k).textContent=P[k];stageId="";later()})});
 $("seed").addEventListener("change",e=>{P.seed=(+e.target.value)>>>0;render()});
 $("regen").onclick=()=>{P.seed=Math.floor(Math.random()*1e6);render()};
-document.querySelectorAll("[data-s]").forEach(b=>b.onclick=()=>{stageId=b.dataset.s;P={...BASE,...PRESET[stageId],seed:P.seed,bg:P.bg,follow:P.follow};render()});
+document.querySelectorAll("[data-s]").forEach(b=>b.onclick=()=>{stageId=b.dataset.s;P={...BASE,...PRESET[stageId],seed:P.seed,bg:P.bg,follow:P.follow,fill:P.fill};render()});
 $("stage").onclick=e=>{
   const s=$("stage"),r=s.getBoundingClientRect(),x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;
   if(s.classList.toggle("zoom"))s.scrollTo(x*s.scrollWidth-r.width/2,y*s.scrollHeight-r.height/2);
@@ -336,6 +343,7 @@ document.querySelectorAll("[data-w]").forEach(b=>b.onclick=()=>{
   run(()=>new Promise((ok,ng)=>{
     const c=document.createElement("canvas");c.width=w;c.height=w*16/9;
     const g=c.getContext("2d");g.fillStyle=paper();g.fillRect(0,0,c.width,c.height);g.scale(w/W,w/W);g.lineWidth=sw();g.miterLimit=10;
+    for(const i of art.fills){g.fillStyle=i.c;g.fill(new Path2D(i.d))}
     for(const i of art.items){g.strokeStyle=i.c;g.stroke(new Path2D(i.d))}
     c.toBlob(x=>x?ok(x):ng(new Error("blob")),"image/png");
   }),`${name()}-${w}.png`);
