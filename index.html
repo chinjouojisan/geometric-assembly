@@ -118,7 +118,7 @@ function makeShapes(p){
     r*=p.scale/100;
     if(edge!==null)r=Math.min(r,3.5+edge*.9); // 輪郭の近くほど小さくして形を保つ
     const type=Math.floor(R()*3),rot=R()*TAU;
-    const tone=R(),lum=tone<p.dark/100?35+R()*45:tone<.65?105+R()*45:165+R()*35;
+    const tone=R(),g=R(),lum=tone<p.strong/100?0:70+u*165; // 0は背景と正反対の色（白地なら黒、黒地なら白）
     const s={type,cx,cy,r,rot,lum:Math.round(lum),hidden:[]};
     if(type===1){ // 三角形：外接円上の3点（最小角26度）
       let arc;do{const a=R(),b=R(),lo=Math.min(a,b),hi=Math.max(a,b);arc=[lo,hi-lo,1-hi]}while(Math.min(...arc)<26/180);
@@ -328,11 +328,12 @@ const FIELDS=[
 ["contrast","再現の濃淡の強さ %",60,220,5],
 ["lines","再現に重ねる輪郭線 %",0,100,1],
 ["fill","塗りつぶす図形 %",0,100,1],
+["strong","黒の割合 %",0,100,1],
 ["follow","画像への追従 %",0,100,1],
 ["配置"],["count","図形の数",50,6000,50],["cluster","密度の偏り %",0,100,1],["scale","全体の大きさ %",50,180,5],["medium","中型の割合 %",0,30,1],["large","大型の割合 ‰",0,20,1],
 ["輪郭"],["break","交差で線を消す確率 %",0,100,1],["wide","広く消す割合 %",0,100,1],["gapSize","消す幅 %",30,250,5],["segment","区間ごと消す確率 %",0,50,1],["keep","各図形を最低限残す %",35,100,1],
-["線"],["width","線幅（2160px出力時のpx）",.4,2.4,.1],["dark","チャコールの割合 %",0,60,1]];
-const BASE={seed:1225,count:3600,cluster:80,scale:100,medium:9,large:4,break:62,wide:30,gapSize:100,segment:10,keep:60,width:1.4,dark:26,follow:92,fill:0,mosaic:0,detail:3,contrast:130,lines:10,bg:0};
+["線"],["width","線幅（2160px出力時のpx）",.4,2.4,.1]];
+const BASE={seed:1225,count:3600,cluster:80,scale:100,medium:9,large:4,break:62,wide:30,gapSize:100,segment:10,keep:60,width:1.4,strong:20,follow:92,fill:0,mosaic:0,detail:3,contrast:130,lines:10,bg:0};
 const PRESET={
 A:{count:160,cluster:0,scale:160,medium:14,large:4,break:0,segment:0,width:1.6},
 B:{count:2200,cluster:78,scale:100,medium:9,large:4,break:0,segment:0},
@@ -341,8 +342,8 @@ D:{}};
 let P={...BASE},art,stageId="D",timer;
 const $=id=>document.getElementById(id);
 const field=([k,n,a,b,s])=>n===undefined?`<h2>${k}</h2>`:`<label>${n}<span id="v_${k}"></span><input type="range" id="${k}" min="${a}" max="${b}" step="${s}"></label>`;
-$("quick").innerHTML=FIELDS.slice(0,6).map(field).join("");
-$("controls").innerHTML=FIELDS.slice(6).map(field).join("");
+$("quick").innerHTML=FIELDS.slice(0,7).map(field).join("");
+$("controls").innerHTML=FIELDS.slice(7).map(field).join("");
 const sw=()=>f(P.width*W/2160*1000)/1000;
 const paper=()=>P.bg?"#000":"#fff";
 function svgText(){
@@ -359,6 +360,7 @@ function sync(){
   for(const[k,n]of FIELDS)if(n!==undefined){$(k).value=P[k];$("v_"+k).textContent=P[k]}
   document.querySelectorAll("[data-bg]").forEach(b=>b.setAttribute("aria-pressed",+b.dataset.bg===P.bg));
   $("stage").style.background=paper();
+  $("strong").parentNode.firstChild.textContent=P.bg?"白の割合 %":"黒の割合 %";
   $("seed").value=P.seed;$("code").value=JSON.stringify(P);
   document.querySelectorAll("[data-s]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.s===stageId));
 }
@@ -379,7 +381,7 @@ function load(o){
 FIELDS.forEach(([k,n])=>{if(n!==undefined)$(k).addEventListener("input",e=>{P[k]=+e.target.value;$("v_"+k).textContent=P[k];stageId="";later()})});
 $("seed").addEventListener("change",e=>{P.seed=(+e.target.value)>>>0;render()});
 $("regen").onclick=()=>{P.seed=Math.floor(Math.random()*1e6);render()};
-document.querySelectorAll("[data-s]").forEach(b=>b.onclick=()=>{stageId=b.dataset.s;P={...BASE,...PRESET[stageId],seed:P.seed,bg:P.bg,follow:P.follow,fill:P.fill,mosaic:P.mosaic,detail:P.detail,contrast:P.contrast,lines:P.lines};render()});
+document.querySelectorAll("[data-s]").forEach(b=>b.onclick=()=>{stageId=b.dataset.s;P={...BASE,...PRESET[stageId],seed:P.seed,bg:P.bg,follow:P.follow,fill:P.fill,strong:P.strong,mosaic:P.mosaic,detail:P.detail,contrast:P.contrast,lines:P.lines};render()});
 $("stage").onclick=e=>{
   const s=$("stage"),r=s.getBoundingClientRect(),x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;
   if(s.classList.toggle("zoom"))s.scrollTo(x*s.scrollWidth-r.width/2,y*s.scrollHeight-r.height/2);
