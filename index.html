@@ -93,6 +93,14 @@ function sample(R){
   while(lo<hi){const m=lo+hi>>1;if(mask.cdf[m]>k)hi=m;else lo=m+1}
   return[(lo%GW+R())*CELL,(Math.floor(lo/GW)+R())*CELL,mask.dist[lo]*CELL];
 }
+/* 回転のばらつき0%：正方形は水平垂直、三角形は底辺が水平の△か▽（半々） */
+const squareRot=(rot,p)=>Math.PI/4+((((rot-Math.PI/4)%(Math.PI/2))+Math.PI/2+Math.PI/4)%(Math.PI/2)-Math.PI/4)*p.turn/100;
+function triangle(cx,cy,r,rot,arc,p){
+  const f=arc.map(v=>1/3+(v-1/3)*p.vary/100);
+  const base=rot<Math.PI?-Math.PI/2:Math.PI/2,delta=((rot%Math.PI)/Math.PI*2-1)*Math.PI*p.turn/100;
+  let t=base+Math.PI-(f[0]+f[1]/2)*TAU+delta;
+  return f.map(v=>{const q=[cx+r*Math.cos(t),cy+r*Math.sin(t)];t+=v*TAU;return q});
+}
 function makeShapes(p){
   const R=rng(p.seed),clusters=[];
   // ランダムウォークで中心を置き、遠目にひとつの塊になる芯をつくる
@@ -119,12 +127,13 @@ function makeShapes(p){
     if(edge!==null)r=Math.min(r,3.5+edge*.9); // 輪郭の近くほど小さくして形を保つ
     const type=Math.floor(R()*3),rot=R()*TAU;
     const tone=R(),g=R(),lum=tone<p.strong/100?0:70+u*165; // 0は背景と正反対の色（白地なら黒、黒地なら白）
+    if(type){const q=p.align/100;cx+=(Math.round(cx/36)*36-cx)*q;cy+=(Math.round(cy/36)*36-cy)*q}
     const s={type,cx,cy,r,rot,lum:Math.round(lum),hidden:[]};
     if(type===1){ // 三角形：外接円上の3点（最小角26度）
       let arc;do{const a=R(),b=R(),lo=Math.min(a,b),hi=Math.max(a,b);arc=[lo,hi-lo,1-hi]}while(Math.min(...arc)<26/180);
-      let t=rot;s.pts=arc.map(f=>{const v=[cx+r*Math.cos(t),cy+r*Math.sin(t)];t+=f*TAU;return v});
+      s.pts=triangle(cx,cy,r,rot,arc,p);
     }else if(type===2){
-      s.pts=[0,1,2,3].map(k=>{const t=rot+k*Math.PI/2;return[cx+r*Math.cos(t),cy+r*Math.sin(t)]});
+      s.pts=[0,1,2,3].map(k=>{const t=squareRot(rot,p)+k*Math.PI/2;return[cx+r*Math.cos(t),cy+r*Math.sin(t)]});
     }
     if(s.pts){
       s.cum=[0];s.pts.forEach((a,k)=>{const b=s.pts[(k+1)%s.pts.length];s.cum.push(s.cum[k]+Math.hypot(b[0]-a[0],b[1]-a[1]))});
@@ -281,8 +290,8 @@ function mosaic(p){
       if(!n||layer&&err/n<(last?26:layer<3?13:19))continue;
       if(!last&&Math.sqrt(Math.max(0,sq/n-(sum/n)**2))>(layer<2?24:34))continue;
       const s={type,cx,cy,r,rot,hidden:[]};
-      if(type===1){let a=rot;s.pts=[0,1,2].map(()=>{const v=[cx+r*Math.cos(a),cy+r*Math.sin(a)];a+=TAU/3+(R()-.5)*.9;return v})}
-      else if(type===2)s.pts=[0,1,2,3].map(k=>{const a=rot+k*Math.PI/2;return[cx+r*Math.cos(a),cy+r*Math.sin(a)]});
+      if(type===1){const j=[R(),R(),R()].map(v=>(v-.5)*.9/TAU),f0=1/3+j[0],f1=1/3+j[1];s.pts=triangle(cx,cy,r,rot,[f0,f1,1-f0-f1],p)}
+      else if(type===2)s.pts=[0,1,2,3].map(k=>{const a=squareRot(rot,p)+k*Math.PI/2;return[cx+r*Math.cos(a),cy+r*Math.sin(a)]});
       const px=[];let out=0,total=0;
       for(let y=Math.max(0,Math.floor((cy-r)/U));y<=Math.min(PH-1,(cy+r)/U|0);y++)
         for(let x=Math.max(0,Math.floor((cx-r)/U));x<=Math.min(PW-1,(cx+r)/U|0);x++){
@@ -330,10 +339,13 @@ const FIELDS=[
 ["fill","塗りつぶす図形 %",0,100,1],
 ["strong","黒の割合 %",0,100,1],
 ["follow","画像への追従 %",0,100,1],
+["turn","△□の回転のばらつき %",0,100,1],
+["vary","三角形の形のばらつき %",0,100,1],
+["align","△□の配置の整列 %",0,100,1],
 ["配置"],["count","図形の数",50,6000,50],["cluster","密度の偏り %",0,100,1],["scale","全体の大きさ %",50,180,5],["medium","中型の割合 %",0,30,1],["large","大型の割合 ‰",0,20,1],
 ["輪郭"],["break","交差で線を消す確率 %",0,100,1],["wide","広く消す割合 %",0,100,1],["gapSize","消す幅 %",30,250,5],["segment","区間ごと消す確率 %",0,50,1],["keep","各図形を最低限残す %",35,100,1],
 ["線"],["width","線幅（2160px出力時のpx）",.4,2.4,.1]];
-const BASE={seed:1225,count:3600,cluster:80,scale:100,medium:9,large:4,break:62,wide:30,gapSize:100,segment:10,keep:60,width:1.4,strong:20,follow:92,fill:0,mosaic:0,detail:3,contrast:130,lines:10,bg:0};
+const BASE={seed:1225,count:3600,cluster:80,scale:100,medium:9,large:4,break:62,wide:30,gapSize:100,segment:10,keep:60,width:1.4,strong:20,turn:100,vary:100,align:0,follow:92,fill:0,mosaic:0,detail:3,contrast:130,lines:10,bg:0};
 const PRESET={
 A:{count:160,cluster:0,scale:160,medium:14,large:4,break:0,segment:0,width:1.6},
 B:{count:2200,cluster:78,scale:100,medium:9,large:4,break:0,segment:0},
@@ -342,8 +354,8 @@ D:{}};
 let P={...BASE},art,stageId="D",timer;
 const $=id=>document.getElementById(id);
 const field=([k,n,a,b,s])=>n===undefined?`<h2>${k}</h2>`:`<label>${n}<span id="v_${k}"></span><input type="range" id="${k}" min="${a}" max="${b}" step="${s}"></label>`;
-$("quick").innerHTML=FIELDS.slice(0,7).map(field).join("");
-$("controls").innerHTML=FIELDS.slice(7).map(field).join("");
+$("quick").innerHTML=FIELDS.slice(0,10).map(field).join("");
+$("controls").innerHTML=FIELDS.slice(10).map(field).join("");
 const sw=()=>f(P.width*W/2160*1000)/1000;
 const paper=()=>P.bg?"#000":"#fff";
 function svgText(){
@@ -381,7 +393,7 @@ function load(o){
 FIELDS.forEach(([k,n])=>{if(n!==undefined)$(k).addEventListener("input",e=>{P[k]=+e.target.value;$("v_"+k).textContent=P[k];stageId="";later()})});
 $("seed").addEventListener("change",e=>{P.seed=(+e.target.value)>>>0;render()});
 $("regen").onclick=()=>{P.seed=Math.floor(Math.random()*1e6);render()};
-document.querySelectorAll("[data-s]").forEach(b=>b.onclick=()=>{stageId=b.dataset.s;P={...BASE,...PRESET[stageId],seed:P.seed,bg:P.bg,follow:P.follow,fill:P.fill,strong:P.strong,mosaic:P.mosaic,detail:P.detail,contrast:P.contrast,lines:P.lines};render()});
+document.querySelectorAll("[data-s]").forEach(b=>b.onclick=()=>{stageId=b.dataset.s;P={...BASE,...PRESET[stageId],seed:P.seed,bg:P.bg,follow:P.follow,fill:P.fill,strong:P.strong,turn:P.turn,vary:P.vary,align:P.align,mosaic:P.mosaic,detail:P.detail,contrast:P.contrast,lines:P.lines};render()});
 $("stage").onclick=e=>{
   const s=$("stage"),r=s.getBoundingClientRect(),x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;
   if(s.classList.toggle("zoom"))s.scrollTo(x*s.scrollWidth-r.width/2,y*s.scrollHeight-r.height/2);
