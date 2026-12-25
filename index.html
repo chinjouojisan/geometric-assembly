@@ -22,8 +22,8 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:20px;max-width:1
 h1{font:600 20px var(--disp);letter-spacing:.02em;margin:0}
 p{margin:0;color:var(--muted);font-size:12px}
 #stage{background:#fff;border:1px solid var(--line);overflow:auto;aspect-ratio:9/16;width:100%;max-width:520px;margin:auto;cursor:zoom-in}
-#stage svg{display:block;width:100%;height:auto}
-#stage.zoom{cursor:zoom-out}#stage.zoom svg{width:400%}
+#stage canvas{display:block;width:100%;height:auto}
+#stage.zoom{cursor:zoom-out}#stage.zoom canvas{width:400%}
 aside{display:flex;flex-direction:column;gap:14px;min-width:0}
 .row{display:flex;gap:8px;flex-wrap:wrap}
 button,input,textarea{font:inherit;color:inherit}
@@ -57,7 +57,7 @@ details>*+*{margin-top:12px}
 <h2>下地の画像</h2>
 <label>画像を読み込む<input type="file" id="img" accept="image/*" style="width:100%"></label>
 <div class="row"><button id="inv" disabled>濃淡を反転</button><button id="clear" disabled>画像を外す</button></div>
-<p id="imgMsg" role="status">画像の濃い部分に図形が集まります。画像そのものは描かれません。</p>
+<p id="imgMsg" role="status">再現度を上げると、画像の濃淡を図形で描きます。0%では濃い部分に図形が集まります。画像そのものは描かれません。</p>
 <div id="quick"></div>
 <label>シード<input type="number" id="seed" min="0" step="1"></label>
 <details><summary>細かい調整</summary><div id="controls"></div></details>
@@ -253,7 +253,65 @@ function pathOf(s){
   }
   return d;
 }
+/* 再現：画像の明るさに合わせて、大きい図形から小さい図形へ重ねていく */
+let photo=null;
+const PW=540,PH=960,U=W/PW,LAYERS=[[22,13,8],[20,12,7.5,5],[18,11,7,4.5,3.2],[16,10,6.5,4.2,3,2.4],[16,10,6.5,4.2,2.8,2]];
+function mosaic(p){
+  const R=rng(p.seed^0x2468ace),N=rng(p.seed^0x13579bd),t=p.mosaic/100,loose=(1-t)*(1-t);
+  const{lum,bg}=photo,tone=new Float32Array(PW*PH),canvas=new Float32Array(PW*PH).fill(255),shapes=[];
+  // 輪郭を少し強調してから、濃淡の強さをかける
+  for(let i=0;i<tone.length;i++){
+    let v=lum[i];
+    if(i>=PW*2&&i<tone.length-PW*2)v+=(v-(lum[i-2]+lum[i+2]+lum[i-PW*2]+lum[i+PW*2])/4)*.6;
+    tone[i]=Math.max(0,Math.min(255,(v-165)*p.contrast/100+165));
+  }
+  const layers=LAYERS[p.detail-1];
+  layers.forEach((size,layer)=>{
+    const step=size*.85,cells=[],last=layer===layers.length-1;
+    for(let y=0;y<H;y+=step)for(let x=0;x<W;x+=step)cells.push([x,y]);
+    for(let i=cells.length-1;i>0;i--){const j=Math.floor(R()*(i+1));[cells[i],cells[j]]=[cells[j],cells[i]]}
+    for(const[gx,gy]of cells){
+      const cx=gx+R()*step,cy=gy+R()*step,r=size*(.8+R()*.45),type=Math.floor(R()*3),rot=R()*TAU;
+      // 今の画面と画像の差が小さい場所には、もう置かない
+      let err=0,n=0,sum=0,sq=0;
+      for(let y=Math.max(0,(cy-step/2)/U|0);y<Math.min(PH,(cy+step/2)/U+1|0);y++)
+        for(let x=Math.max(0,(cx-step/2)/U|0);x<Math.min(PW,(cx+step/2)/U+1|0);x++){
+          const i=y*PW+x;if(bg[i])continue;n++;err+=Math.abs(canvas[i]-tone[i]);sum+=tone[i];sq+=tone[i]*tone[i];
+        }
+      if(!n||layer&&err/n<(last?26:layer<3?13:19))continue;
+      if(!last&&Math.sqrt(Math.max(0,sq/n-(sum/n)**2))>(layer<2?24:34))continue;
+      const s={type,cx,cy,r,rot,hidden:[]};
+      if(type===1){let a=rot;s.pts=[0,1,2].map(()=>{const v=[cx+r*Math.cos(a),cy+r*Math.sin(a)];a+=TAU/3+(R()-.5)*.9;return v})}
+      else if(type===2)s.pts=[0,1,2,3].map(k=>{const a=rot+k*Math.PI/2;return[cx+r*Math.cos(a),cy+r*Math.sin(a)]});
+      const px=[];let out=0,total=0;
+      for(let y=Math.max(0,Math.floor((cy-r)/U));y<=Math.min(PH-1,(cy+r)/U|0);y++)
+        for(let x=Math.max(0,Math.floor((cx-r)/U));x<=Math.min(PW-1,(cx+r)/U|0);x++){
+          const X=(x+.5)*U,Y=(y+.5)*U;
+          const inside=s.pts?s.pts.every((a,k)=>{const b=s.pts[(k+1)%s.pts.length];return(b[0]-a[0])*(Y-a[1])-(b[1]-a[1])*(X-a[0])>=0}):(X-cx)**2+(Y-cy)**2<=r*r;
+          if(!inside)continue;
+          const i=y*PW+x;if(bg[i])out++;else{px.push(i);total+=tone[i]}
+        }
+      // 背景へはみ出す図形は置かず、骨の輪郭や隙間を保つ
+      if(!px.length||out>(px.length+out)*(last?.3:.08))continue;
+      const v=total/px.length;for(const i of px)canvas[i]=v;
+      s.tone=v;shapes.push(s);
+    }
+  });
+  for(const s of shapes){ // 再現度が低いほど、位置と濃淡を崩す
+    const dx=gauss(N)*140*loose,dy=gauss(N)*140*loose,random=40+N()*180;
+    s.tone=s.tone*t+random*(1-t);s.cx+=dx;s.cy+=dy;
+    if(s.pts)s.pts=s.pts.map(([x,y])=>[x+dx,y+dy]);
+    if(s.pts){s.cum=[0];s.pts.forEach((a,k)=>{const b=s.pts[(k+1)%s.pts.length];s.cum.push(s.cum[k]+Math.hypot(b[0]-a[0],b[1]-a[1]))});s.len=s.cum[s.pts.length]}
+    else s.len=TAU*s.r;
+  }
+  const gray=v=>{v=Math.round(Math.max(0,Math.min(255,v)));return`rgb(${v},${v},${v})`};
+  const fills=shapes.map(s=>({d:pathOf(s),c:gray(s.tone)}));
+  const L=rng(p.seed^0x777),lined=shapes.filter(()=>L()<p.lines/100),{hits,count}=crossings(lined);
+  hide(lined,hits,p);
+  return{items:lined.map(s=>({d:pathOf(s),c:gray(s.tone+(s.tone>110?-55:60))})).filter(i=>i.d),fills,count,shapes};
+}
 function build(p){
+  if(photo&&p.mosaic>0)return mosaic(p);
   const shapes=makeShapes(p),{hits,count}=crossings(shapes);
   hide(shapes,hits,p);
   const v=s=>p.bg?255-s.lum:s.lum;
@@ -265,12 +323,16 @@ function build(p){
 /*END*/
 
 const FIELDS=[
+["mosaic","画像の再現度 %",0,100,1],
+["detail","再現の細かさ（1〜5）",1,5,1],
+["contrast","再現の濃淡の強さ %",60,220,5],
+["lines","再現に重ねる輪郭線 %",0,100,1],
 ["fill","塗りつぶす図形 %",0,100,1],
 ["follow","画像への追従 %",0,100,1],
 ["配置"],["count","図形の数",50,6000,50],["cluster","密度の偏り %",0,100,1],["scale","全体の大きさ %",50,180,5],["medium","中型の割合 %",0,30,1],["large","大型の割合 ‰",0,20,1],
 ["輪郭"],["break","交差で線を消す確率 %",0,100,1],["wide","広く消す割合 %",0,100,1],["gapSize","消す幅 %",30,250,5],["segment","区間ごと消す確率 %",0,50,1],["keep","各図形を最低限残す %",35,100,1],
 ["線"],["width","線幅（2160px出力時のpx）",.4,2.4,.1],["dark","チャコールの割合 %",0,60,1]];
-const BASE={seed:1225,count:3600,cluster:80,scale:100,medium:9,large:4,break:62,wide:30,gapSize:100,segment:10,keep:60,width:1.4,dark:26,follow:92,fill:0,bg:0};
+const BASE={seed:1225,count:3600,cluster:80,scale:100,medium:9,large:4,break:62,wide:30,gapSize:100,segment:10,keep:60,width:1.4,dark:26,follow:92,fill:0,mosaic:0,detail:3,contrast:130,lines:10,bg:0};
 const PRESET={
 A:{count:160,cluster:0,scale:160,medium:14,large:4,break:0,segment:0,width:1.6},
 B:{count:2200,cluster:78,scale:100,medium:9,large:4,break:0,segment:0},
@@ -279,12 +341,19 @@ D:{}};
 let P={...BASE},art,stageId="D",timer;
 const $=id=>document.getElementById(id);
 const field=([k,n,a,b,s])=>n===undefined?`<h2>${k}</h2>`:`<label>${n}<span id="v_${k}"></span><input type="range" id="${k}" min="${a}" max="${b}" step="${s}"></label>`;
-$("quick").innerHTML=FIELDS.slice(0,2).map(field).join("");
-$("controls").innerHTML=FIELDS.slice(2).map(field).join("");
+$("quick").innerHTML=FIELDS.slice(0,6).map(field).join("");
+$("controls").innerHTML=FIELDS.slice(6).map(field).join("");
 const sw=()=>f(P.width*W/2160*1000)/1000;
 const paper=()=>P.bg?"#000":"#fff";
 function svgText(){
   return`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="2160" height="3840"><desc>Geometric Assembly ${JSON.stringify(P)}</desc><rect width="${W}" height="${H}" fill="${paper()}"/><g stroke="none">`+art.fills.map(i=>`<path fill="${i.c}" d="${i.d}"/>`).join("")+`</g><g fill="none" stroke-width="${sw()}" stroke-miterlimit="10">`+art.items.map(i=>`<path stroke="${i.c}" d="${i.d}"/>`).join("")+"</g></svg>";
+}
+function paint(c,w){
+  c.width=w;c.height=w*16/9;
+  const g=c.getContext("2d");g.fillStyle=paper();g.fillRect(0,0,c.width,c.height);g.scale(w/W,w/W);g.lineWidth=sw();g.miterLimit=10;
+  for(const i of art.fills){g.fillStyle=i.c;g.fill(new Path2D(i.d))}
+  for(const i of art.items){g.strokeStyle=i.c;g.stroke(new Path2D(i.d))}
+  return c;
 }
 function sync(){
   for(const[k,n]of FIELDS)if(n!==undefined){$(k).value=P[k];$("v_"+k).textContent=P[k]}
@@ -294,8 +363,8 @@ function sync(){
   document.querySelectorAll("[data-s]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.s===stageId));
 }
 function render(){
-  art=build(P);$("stage").innerHTML=svgText();
-  $("info").textContent=`図形 ${art.items.length.toLocaleString()} ／ 交差 ${art.count.toLocaleString()} ／ 塗り ${art.fills.length.toLocaleString()} ／ seed ${P.seed}`;
+  art=build(P);paint($("stage").firstChild||$("stage").appendChild(document.createElement("canvas")),1800);
+  $("info").textContent=`図形 ${art.shapes.length.toLocaleString()} ／ 交差 ${art.count.toLocaleString()} ／ 塗り ${art.fills.length.toLocaleString()} ／ seed ${P.seed}`;
   sync();
   try{localStorage.setItem("geometric-assembly",JSON.stringify(P))}catch(e){}
 }
@@ -310,7 +379,7 @@ function load(o){
 FIELDS.forEach(([k,n])=>{if(n!==undefined)$(k).addEventListener("input",e=>{P[k]=+e.target.value;$("v_"+k).textContent=P[k];stageId="";later()})});
 $("seed").addEventListener("change",e=>{P.seed=(+e.target.value)>>>0;render()});
 $("regen").onclick=()=>{P.seed=Math.floor(Math.random()*1e6);render()};
-document.querySelectorAll("[data-s]").forEach(b=>b.onclick=()=>{stageId=b.dataset.s;P={...BASE,...PRESET[stageId],seed:P.seed,bg:P.bg,follow:P.follow,fill:P.fill};render()});
+document.querySelectorAll("[data-s]").forEach(b=>b.onclick=()=>{stageId=b.dataset.s;P={...BASE,...PRESET[stageId],seed:P.seed,bg:P.bg,follow:P.follow,fill:P.fill,mosaic:P.mosaic,detail:P.detail,contrast:P.contrast,lines:P.lines};render()});
 $("stage").onclick=e=>{
   const s=$("stage"),r=s.getBoundingClientRect(),x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;
   if(s.classList.toggle("zoom"))s.scrollTo(x*s.scrollWidth-r.width/2,y*s.scrollHeight-r.height/2);
@@ -341,16 +410,14 @@ $("svgBtn").onclick=()=>run(async()=>new Blob([svgText()],{type:"image/svg+xml"}
 document.querySelectorAll("[data-w]").forEach(b=>b.onclick=()=>{
   const w=+b.dataset.w;
   run(()=>new Promise((ok,ng)=>{
-    const c=document.createElement("canvas");c.width=w;c.height=w*16/9;
-    const g=c.getContext("2d");g.fillStyle=paper();g.fillRect(0,0,c.width,c.height);g.scale(w/W,w/W);g.lineWidth=sw();g.miterLimit=10;
-    for(const i of art.fills){g.fillStyle=i.c;g.fill(new Path2D(i.d))}
-    for(const i of art.items){g.strokeStyle=i.c;g.stroke(new Path2D(i.d))}
+    const c=paint(document.createElement("canvas"),w);
     c.toBlob(x=>x?ok(x):ng(new Error("blob")),"image/png");
   }),`${name()}-${w}.png`);
 });
 document.querySelectorAll("[data-bg]").forEach(b=>b.onclick=()=>{P.bg=+b.dataset.bg;render()});
-let source=null,flipped=false;
+let source=null,flipped=false,loaded=null;
 function applyImage(){
+  photo=source?loaded:null;
   mask=source?makeMask(flipped?source.map((v,i)=>source.inside[i]?1-v:0):source):null;
   $("inv").disabled=$("clear").disabled=!source;
   $("inv").setAttribute("aria-pressed",flipped);
@@ -363,7 +430,17 @@ $("img").onchange=e=>{
   im.onload=()=>{
     const c=document.createElement("canvas");c.width=GW;c.height=GH;
     const g=c.getContext("2d",{willReadFrequently:true}),k=Math.min(GW/im.width,GH/im.height),w=im.width*k,h=im.height*k,x=(GW-w)/2,y=(GH-h)/2;
-    g.drawImage(im,x,y,w,h);URL.revokeObjectURL(url);
+    g.drawImage(im,x,y,w,h);
+    const big=document.createElement("canvas");big.width=PW;big.height=PH;
+    const q=big.getContext("2d",{willReadFrequently:true}),z=PW/GW;
+    q.fillStyle="#fff";q.fillRect(0,0,PW,PH);q.drawImage(im,x*z,y*z,w*z,h*z);URL.revokeObjectURL(url);
+    const full=q.getImageData(0,0,PW,PH).data,L=new Float32Array(PW*PH),B=new Uint8Array(PW*PH);
+    for(let i=0;i<L.length;i++){
+      L[i]=full[i*4]*.299+full[i*4+1]*.587+full[i*4+2]*.114;
+      const X=(i%PW+.5)/z,Y=(Math.floor(i/PW)+.5)/z;
+      B[i]=X<x||X>x+w||Y<y||Y>y+h||L[i]>246?1:0; // ほぼ白は背景として紙の色を残す
+    }
+    loaded={lum:L,bg:B};
     const d=g.getImageData(0,0,GW,GH).data,inside=[],lum=[],alpha=[];let clear=0,n=0,border=0,bn=0;
     for(let i=0;i<GW*GH;i++){
       const px=i%GW+.5,py=Math.floor(i/GW)+.5,a=d[i*4+3]/255;
